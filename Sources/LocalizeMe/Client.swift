@@ -43,6 +43,8 @@ final class Client {
     private(set) var manifest: Manifest?
     private var lastCheck: Date?
     private var checking = false
+    /// The language changed during the running check: check once more after it.
+    private var checkAgain = false
     private var pendingCompletions: [(Result<LocalizeMeCheckOutcome, LocalizeMeError>) -> Void] = []
     private var foregroundObserver: Any?
     private var languageOverride: String??
@@ -271,26 +273,29 @@ final class Client {
         reporter.recordFallbackKey(key, language: language, value: shipped)
     }
 
+    /// Shows `code` from now on. Synchronous, so an app that redraws next
+    /// never sees the previous language.
     func setLanguage(_ code: String?) {
-        queue.async {
+        onQueue {
             self.languageOverride = .some(code)
             self.loadLiveStrings()
-            // The new language may not be on disk yet.
-            self.check(force: true, completion: nil)
+            // A running check may be past the point where it picked a language.
+            self.checkAgain = self.checking
         }
+        // The new language may not be on disk yet.
+        check(force: true, completion: nil)
     }
 
     private var override: String? {
         languageOverride ?? configuration.language
     }
 
-    /// The language to show from `snapshot`: only one whose bundle is on disk.
+    /// The language to show, out of every one the release has (`codes`) and
+    /// not only those on disk (`bundles`). One that is still to be downloaded
+    /// leaves the app its own strings; another language's would cover the
+    /// app's translation.
     private func resolvedLanguage(in snapshot: Snapshot) -> String? {
-        var available: [String: [String]] = [:]
-        for code in snapshot.bundles.keys {
-            available[code] = snapshot.codes[code] ?? []
-        }
-        return LanguageResolver.resolve(preferred: preferredLanguages(), available: available, override: override)
+        LanguageResolver.resolve(preferred: preferredLanguages(), available: snapshot.codes, override: override)
     }
 
     /// Which languages a check should download for this device.
@@ -558,6 +563,10 @@ final class Client {
         pendingCompletions = []
         for completion in completions {
             DispatchQueue.main.async { completion(result) }
+        }
+        if checkAgain {
+            checkAgain = false
+            check(force: true, completion: nil)
         }
     }
 

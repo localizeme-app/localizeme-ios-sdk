@@ -519,6 +519,12 @@ against the languages the project publishes and every code they answer to
 ships French shows French OTA strings on a German device too, and `zh-Hant-TW`
 finds `zh-Hant`.
 
+`LocalizeMe.setLanguage` goes before both, for an app with its own language
+picker. It has taken effect when it returns, so redraw right after it. While
+the picked language is still being downloaded, or the device is offline, the
+app shows its own strings, never another language's. If the release does not
+have the language at all, the lists above decide.
+
 ### Applying an update without a relaunch
 
 By default a new version is downloaded and staged, and goes live on the next

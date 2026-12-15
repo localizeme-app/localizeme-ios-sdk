@@ -245,11 +245,11 @@ final class Counter {
     }
 
     @Test func aStagedVersionGainsALanguageWithoutBeingStagedAgain() async throws {
-        server.strings["fr"] = ["home.title": "Accueil"]
         let client = makeClient()
         await start(client)
         server.version = 2
         server.strings["de"] = ["home.title": "Start"]
+        server.strings["fr"] = ["home.title": "Accueil"]
         #expect(try await check(client).get() == .staged(version: 2))
         let downloads = server.bundleRequests
         let updates = Counter()
@@ -410,6 +410,83 @@ final class Counter {
         #expect(server.bundleRequests == 2)
         #expect(client.string(forKey: "home.title") == "Startseite")
         #expect(client.language == "de")
+    }
+
+    @Test func aLanguageThatIsNotDownloadedYetLeavesTheAppItsOwnStrings() async throws {
+        let client = makeClient(languages: ["en"])
+        await start(client)
+        MockURLProtocol.setHandler(nil, for: run)  // the network is gone
+
+        // The app shows its own German, which the English on disk must not cover.
+        client.setLanguage("de")
+        _ = await check(client)
+        #expect(client.string(forKey: "home.title") == nil)
+        #expect(client.language == nil)
+
+        let server = self.server
+        MockURLProtocol.setHandler({ server.handle($0) }, for: run)
+        #expect(try await check(client).get() == .applied(version: 1))
+        #expect(client.string(forKey: "home.title") == "Startseite")
+        #expect(client.language == "de")
+    }
+
+    @Test func aRelaunchInALanguageThatIsNotDownloadedYetDoesToo() async {
+        await start(makeClient(languages: ["en"]))
+        MockURLProtocol.setHandler(nil, for: run)
+
+        // English is the device's second choice, but the release has its first.
+        let relaunched = makeClient(languages: ["de-DE", "en"])
+        await start(relaunched)
+        #expect(relaunched.string(forKey: "home.title") == nil)
+        #expect(relaunched.language == nil)
+    }
+
+    @Test func aLanguageTheReleaseDoesNotHaveShowsTheNextOneItHas() async {
+        let client = makeClient(languages: ["fr-FR", "en"])
+        await start(client)
+        #expect(client.language == "en")
+        MockURLProtocol.setHandler(nil, for: run)
+
+        client.setLanguage("fr")
+        _ = await check(client)
+        #expect(client.string(forKey: "home.title") == "Home")
+
+        let relaunched = makeClient(languages: ["fr-FR", "en"])
+        await start(relaunched)
+        #expect(relaunched.string(forKey: "home.title") == "Home")
+    }
+
+    @Test func changingLanguageHasHappenedWhenTheCallReturns() async {
+        await start(makeClient(languages: ["en"]))
+        let client = makeClient(languages: ["de"])
+        await start(client)
+        #expect(client.string(forKey: "home.title") == "Startseite")
+
+        client.queue.async { Thread.sleep(forTimeInterval: 0.2) }  // the SDK is busy
+        client.setLanguage("en")
+        #expect(client.string(forKey: "home.title") == "Home")
+        _ = await check(client)
+    }
+
+    @Test func aLanguagePickedDuringADownloadIsDownloadedNext() async {
+        let client = makeClient(languages: ["en"])
+        let server = self.server
+        let asked = Counter()
+        MockURLProtocol.setHandler({ request in
+            if request.url!.path.contains("/bundles/1/ios/en/") {
+                asked.increment()
+                Thread.sleep(forTimeInterval: 0.3)  // the English download is slow
+            }
+            return server.handle(request)
+        }, for: run)
+        client.start()
+        client.check(force: true, completion: nil)
+        while asked.value == 0 { try? await Task.sleep(nanoseconds: 5_000_000) }
+
+        client.setLanguage("de")
+        for _ in 0..<300 where client.language != "de" { try? await Task.sleep(nanoseconds: 10_000_000) }
+        #expect(client.language == "de")
+        #expect(client.string(forKey: "home.title") == "Startseite")
     }
 
     @Test func missingKeysAreReportedWithTheNextCheck() async {
