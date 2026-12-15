@@ -75,7 +75,7 @@ extension Bundle {
         }
         // Implementations are exchanged, so this calls the original.
         let shipped = lz_localizedString(forKey: key, value: value, table: table)
-        Intercept.noteMiss(bundle: self, key: key, value: value, shipped: shipped)
+        Intercept.noteMiss(bundle: self, key: key, value: value, table: table, shipped: shipped)
         return shipped
     }
 
@@ -84,7 +84,7 @@ extension Bundle {
             return hit
         }
         let shipped = lz_localizedAttributedString(forKey: key, value: value, table: table)
-        Intercept.noteMiss(bundle: self, key: key, value: value, shipped: shipped.string)
+        Intercept.noteMiss(bundle: self, key: key, value: value, table: table, shipped: shipped.string)
         return shipped
     }
 }

@@ -35,12 +35,17 @@ enum Intercept {
         return NSAttributedString(attributed)
     }
 
-    /// Called with what the original implementation answered. A key that came
-    /// back as itself, with no default value to explain it, is one nobody has.
-    static func noteMiss(bundle: Bundle, key: String, value: String?, shipped: String) {
-        guard shipped == key, (value ?? "").isEmpty,
-              let client = LocalizeMe.current, bundle === client.appBundle else { return }
-        client.noteMissing(key)
+    /// Called with what the original implementation answered when there was
+    /// no OTA value to show. A key that came back as itself, with no default
+    /// value to explain it, is one nobody has; any other answer is the app's
+    /// own text, shown because the live strings lack the key.
+    static func noteMiss(bundle: Bundle, key: String, value: String?, table: String?, shipped: String) {
+        guard let client = LocalizeMe.current, bundle === client.appBundle else { return }
+        if shipped == key, (value ?? "").isEmpty {
+            client.noteMissing(key)
+        } else if client.configuration.interceptBundleLookups {
+            client.noteFallback(key, table: table, shipped: shipped)
+        }
     }
 
     /// The client, when it answers lookups on `bundle`: the app's bundle

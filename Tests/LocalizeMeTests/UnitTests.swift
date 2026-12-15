@@ -187,7 +187,7 @@ import Testing
         reporter.recordError(LocalizeMeError(kind: .network, message: "one"))
         reporter.recordError(LocalizeMeError(kind: .network, message: "two"))
         reporter.recordError(LocalizeMeError(kind: .storage, message: "three"))
-        let (errors, _) = reporter.drain()
+        let errors = reporter.drain().errors
         #expect(errors.map { $0["type"] } == ["network", "storage"])
         #expect(reporter.isEmpty)
     }
@@ -197,7 +197,7 @@ import Testing
         reporter.recordError(LocalizeMeError(kind: .formatMismatch, message: "a %d"))
         reporter.recordError(LocalizeMeError(kind: .formatMismatch, message: "a %d"))
         reporter.recordError(LocalizeMeError(kind: .formatMismatch, message: "b %@"))
-        let (errors, _) = reporter.drain()
+        let errors = reporter.drain().errors
         #expect(errors.map { $0["message"] } == ["a %d", "b %@"])
     }
 
@@ -207,7 +207,7 @@ import Testing
         reporter.recordMissingKey("a", language: "de")
         reporter.recordMissingKey("a", language: "en")
         for i in 0..<500 { reporter.recordMissingKey("k\(i)", language: nil) }
-        let (_, missing) = reporter.drain()
+        let missing = reporter.drain().missingKeys
         #expect(missing.count == Reporter.maxMissingKeysPerLaunch)
         #expect(missing.filter { $0["key"] == "a" }.count == 2)
     }
@@ -215,9 +215,35 @@ import Testing
     @Test func restorePutsFailedReportsBack() {
         let reporter = Reporter()
         reporter.recordError(LocalizeMeError(kind: .network, message: "x"))
-        let (errors, missing) = reporter.drain()
+        reporter.recordFallbackKey("a", language: "de", value: "A")
+        let report = reporter.drain()
         #expect(reporter.isEmpty)
-        reporter.restore(errors: errors, missingKeys: missing)
+        reporter.restore(report)
+        #expect(reporter.drain().fallbackKeys == [["key": "a", "language": "de", "value": "A"]])
+    }
+
+    @Test func fallbackKeysAreKeptOncePerLanguageWithTheirTextCapped() {
+        let reporter = Reporter()
+        reporter.recordFallbackKey("a", language: "de", value: "Erste ")
+        reporter.recordFallbackKey("a", language: "de", value: "Zweite")
+        reporter.recordFallbackKey("a", language: "en", value: String(repeating: "x", count: 5000))
+        for i in 0..<600 { reporter.recordFallbackKey("k\(i)", language: "de", value: "v") }
+        let fallback = reporter.drain().fallbackKeys
+        #expect(fallback.count == Reporter.maxFallbackKeysPerLaunch)
+        // The first text seen stands, untrimmed: it is what the app showed.
+        #expect(fallback.first { $0["key"] == "a" && $0["language"] == "de" }?["value"] == "Erste ")
+        #expect(fallback.first { $0["language"] == "en" }?["value"]?.count == Reporter.maxFallbackValueLength)
+
+        // Once per launch: sent is sent.
+        reporter.recordFallbackKey("a", language: "de", value: "Erste ")
+        #expect(reporter.isEmpty)
+
+        reporter.setEnabled(false)
+        reporter.recordFallbackKey("b", language: "de", value: "B")
+        #expect(reporter.isEmpty)
+        // Consent given again starts over.
+        reporter.setEnabled(true)
+        reporter.recordFallbackKey("a", language: "de", value: "A")
         #expect(!reporter.isEmpty)
     }
 }

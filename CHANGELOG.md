@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0
+
+- With `reportMissingKeys` on (it is off by default), key reports now include
+  the app's keys the live release does not have, so the app showed its own
+  text. Each is sent once per launch with that text, unformatted, and only at
+  `.full` consent. The Mobile SDK tab lists them with why the release left each
+  one out, and can add the ones the project lacks.
+- If you turn reports on and pass `LocalizeMe.string(_:fallback:)` a fallback
+  with user data already in it, pass the template instead.
+
 ## 1.1.0
 
 - Plurals over the air. Approved plural forms (`<key>_one`, `<key>_other`…)

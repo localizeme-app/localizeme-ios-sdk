@@ -257,6 +257,20 @@ final class Client {
         reporter.recordMissingKey(key, language: language)
     }
 
+    /// A lookup that showed `shipped`, the app's own text, because the live
+    /// strings had no value for `key`. The dashboard lists these with why the
+    /// release left each one out, and can add the ones the project lacks
+    /// with this text. Nothing is noted while no OTA language is live, for a
+    /// key the live strings have (a placeholder mismatch is reported as an
+    /// error instead), or for a plural they serve.
+    func noteFallback(_ key: String, table: String?, shipped: String) {
+        guard configuration.reportMissingKeys, !key.isEmpty, key.utf8.count <= 255,
+              !shipped.isEmpty, let language, string(forKey: key) == nil,
+              livePlurals?.serves(key, table: table) != true
+        else { return }
+        reporter.recordFallbackKey(key, language: language, value: shipped)
+    }
+
     func setLanguage(_ code: String?) {
         queue.async {
             self.languageOverride = .some(code)
@@ -549,10 +563,10 @@ final class Client {
 
     private func sendReports() {
         guard consent == .full, !reporter.isEmpty else { return }
-        let (errors, missing) = reporter.drain()
-        api.report(errors: errors, missingKeys: missing) { ok in
+        let report = reporter.drain()
+        api.report(report) { ok in
             if !ok {
-                self.reporter.restore(errors: errors, missingKeys: missing)
+                self.reporter.restore(report)
             }
         }
     }

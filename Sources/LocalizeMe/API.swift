@@ -2,7 +2,7 @@ import Foundation
 
 /// The three calls the SDK makes, with the headers the dashboard reads.
 final class API {
-    static let sdkVersion = "1.1.0"
+    static let sdkVersion = "1.2.0"
     /// The platform whose strings this SDK asks for.
     static let platform = "ios"
 
@@ -114,7 +114,7 @@ final class API {
         }
     }
 
-    func report(errors: [[String: String]], missingKeys: [[String: String]], completion: @escaping (Bool) -> Void) {
+    func report(_ report: Reporter.Report, completion: @escaping (Bool) -> Void) {
         var components = URLComponents(
             url: configuration.baseURL.appendingPathComponent("ota/v1/report"),
             resolvingAgainstBaseURL: false
@@ -123,7 +123,9 @@ final class API {
         var request = makeRequest(url: components.url!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: Any] = ["errors": errors, "missing_keys": missingKeys]
+        let body: [String: Any] = [
+            "errors": report.errors, "missing_keys": report.missingKeys, "fallback_keys": report.fallbackKeys,
+        ]
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         perform(request) { result in
             if case .success(let (_, response)) = result, (200..<300).contains(response.statusCode) {

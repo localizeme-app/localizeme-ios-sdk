@@ -47,8 +47,10 @@ extension ClientTests {
         // The raw value is still there for apps that know what they are doing.
         #expect(LocalizeMe.string("bad %lld") == "%@")
         // Reported once for the key, however often it was asked for.
-        let (errors, _) = client.reporter.drain()
-        #expect(errors == [["type": "format_mismatch", "message": "bad %lld"]])
+        let report = client.reporter.drain()
+        #expect(report.errors == [["type": "format_mismatch", "message": "bad %lld"]])
+        // The live strings have the key: a mismatch is not a key they lack.
+        #expect(report.fallbackKeys.isEmpty)
     }
 
     @Test func theHelpersAnswerWhereTheSwizzleCannotReach() async {
@@ -82,9 +84,81 @@ extension ClientTests {
         #expect(NSLocalizedString("settings.title", value: "Settings", comment: "") == "Settings")
         // Other bundles are not the app's strings.
         #expect(Bundle(for: ClientTests.self).localizedString(forKey: "other.bundle", value: nil, table: nil) == "other.bundle")
-        let (_, missing) = client.reporter.drain()
+        let missing = client.reporter.drain().missingKeys
         #expect(missing.compactMap { $0["key"] }.sorted() == ["also.missing", "nobody.has.this"])
         #expect(missing.allSatisfy { $0["language"] == "de" })
+    }
+
+    /// An app bundle whose German strings are `strings`.
+    func makeStringsBundle(_ strings: [String: String]) throws -> Bundle {
+        let lproj = root.appendingPathComponent("apps/\(UUID().uuidString).bundle/de.lproj")
+        try FileManager.default.createDirectory(at: lproj, withIntermediateDirectories: true)
+        let data = try PropertyListSerialization.data(fromPropertyList: strings, format: .xml, options: 0)
+        try data.write(to: lproj.appendingPathComponent("Localizable.strings"))
+        return try #require(Bundle(path: lproj.deletingLastPathComponent().path))
+    }
+
+    @Test func keysTheReleaseLacksAreReportedWithTheAppsOwnText() async throws {
+        let app = try makeStringsBundle([
+            "home.title": "Start (shipped)",
+            "redelivery.error": "Zustellung fehlgeschlagen: %@",
+            "Welcome back": "Willkommen zurück",
+        ])
+        let client = makeClient(languages: ["de"], intercept: true, reportMissingKeys: true, appBundle: app)
+        await install(client)
+        #expect(client.language == "de")
+
+        // The release has this one: nothing to report.
+        #expect(app.localizedString(forKey: "home.title", value: nil, table: nil) == "Startseite")
+        // It lacks these, so the app shows its own text.
+        #expect(app.localizedString(forKey: "redelivery.error", value: nil, table: nil) == "Zustellung fehlgeschlagen: %@")
+        #expect(app.__localizedAttributedString(forKey: "Welcome back", value: nil, table: nil).string == "Willkommen zurück")
+        // A default value in code is the app's own text too.
+        #expect(app.localizedString(forKey: "settings.title", value: "Einstellungen", table: nil) == "Einstellungen")
+        // The helpers, for the lookups the swizzle does not reach.
+        #expect(LocalizeMe.localizedString(forKey: "redelivery.error") == "Zustellung fehlgeschlagen: %@")
+        #expect(LocalizeMe.string("cart.empty", fallback: "Der Warenkorb ist leer") == "Der Warenkorb ist leer")
+        // Nobody has this one: a missing key, not a fallback.
+        #expect(app.localizedString(forKey: "nobody.has.this", value: nil, table: nil) == "nobody.has.this")
+
+        // Sent with the next check.
+        _ = await check(client)
+        await settle()
+        let sent = server.reports.compactMap { $0["fallback_keys"] as? [[String: String]] }.flatMap { $0 }
+        let reported = Dictionary(uniqueKeysWithValues: sent.map { ($0["key"]!, $0["value"]!) })
+        #expect(reported == [
+            "redelivery.error": "Zustellung fehlgeschlagen: %@",
+            "Welcome back": "Willkommen zurück",
+            "settings.title": "Einstellungen",
+            "cart.empty": "Der Warenkorb ist leer",
+        ])
+        #expect(sent.allSatisfy { $0["language"] == "de" })
+        let missing = server.reports.compactMap { $0["missing_keys"] as? [[String: String]] }.flatMap { $0 }
+        #expect(missing.compactMap { $0["key"] } == ["nobody.has.this"])
+
+        // Once per launch: asking again sends nothing new.
+        _ = app.localizedString(forKey: "redelivery.error", value: nil, table: nil)
+        #expect(client.reporter.drain().fallbackKeys.isEmpty)
+    }
+
+    @Test func fallbackKeysAreNotReportedUnlessAskedFor() async throws {
+        let app = try makeStringsBundle(["redelivery.error": "Zustellung fehlgeschlagen"])
+        let off = makeClient(languages: ["de"], intercept: true, reportMissingKeys: false, appBundle: app)
+        await install(off)
+        _ = app.localizedString(forKey: "redelivery.error", value: nil, table: nil)
+        _ = LocalizeMe.string("cart.empty", fallback: "Leer")
+        #expect(off.reporter.isEmpty)
+
+        let stringsOnly = makeClient(languages: ["de"], intercept: true, reportMissingKeys: true, consent: .stringsOnly, appBundle: app)
+        await install(stringsOnly)
+        _ = app.localizedString(forKey: "redelivery.error", value: nil, table: nil)
+        #expect(stringsOnly.reporter.isEmpty)
+
+        // No live language: every key would look left out.
+        let finnish = makeClient(languages: ["fi"], intercept: true, reportMissingKeys: true, appBundle: app)
+        await install(finnish)
+        _ = LocalizeMe.string("cart.empty", fallback: "Leer")
+        #expect(finnish.reporter.isEmpty)
     }
 
     @Test func nothingIsReportedMissingWithoutALiveLanguage() async {

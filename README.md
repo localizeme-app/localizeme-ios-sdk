@@ -439,10 +439,21 @@ never shown; the shipped string is used and the dashboard gets a
 `format_mismatch` report naming the key. Translators may reorder positional
 arguments (`%2$@ … %1$d`), not change their type or count.
 
-Reporting missing keys is off by default. When `reportMissingKeys` is on, the
-SDK reports only keys that look like identifiers (up to 128 characters of
-letters, digits, `_`, `.` and `-`) and only while an OTA language is live, so
-a sentence a view passed as its own text never leaves the device.
+Reporting keys is off by default. When `reportMissingKeys` is on, the SDK
+reports two things, only while an OTA language is live and only at `.full`
+consent:
+
+- Keys nobody has, neither the release nor the app. Only keys that look like
+  identifiers (up to 128 characters of letters, digits, `_`, `.` and `-`) are
+  sent, so a sentence a view passed as its own text never leaves the device.
+- Keys the app has but the release does not, so the app showed its own text.
+  Each is sent once per launch with that text as the app holds it, unformatted
+  (`%@` and all). The Mobile SDK tab lists them with why the release left
+  each one out, and can add the ones the project lacks with that text.
+
+A fallback you pass to `LocalizeMe.string(_:fallback:)`, or a default `value:`,
+is sent as it is. Pass the template (`"Hi %@"`) and format the result, not a
+text with a name or anything else about the user already in it.
 
 ### Options
 
@@ -454,7 +465,7 @@ config.languageScope = .all           // download every language, not just the d
 config.checkOnForeground = false      // only check on cold launch
 config.minimumCheckInterval = 300     // seconds between automatic checks
 config.interceptBundleLookups = false // don't touch Bundle; use the helpers above
-config.reportMissingKeys = true       // tell the dashboard about unknown keys
+config.reportMissingKeys = true       // tell the dashboard about keys the release lacks
 config.debugLogging = true            // DEBUG builds only
 LocalizeMe.start(config)
 ```
@@ -466,7 +477,7 @@ OneTrust or Didomi) tell the SDK what it may do:
 
 | Level | Network | Kept on the device | Sent |
 |---|---|---|---|
-| `.full` (default) | yes | strings, a random install id | SDK key; SDK, app and OS version; language; install id; errors and missing keys |
+| `.full` (default) | yes | strings, a random install id | SDK key; SDK, app and OS version; language; install id; errors and key reports |
 | `.stringsOnly` | yes | strings | SDK key and SDK version only |
 | `.off` | none | strings already downloaded | nothing |
 
@@ -584,6 +595,11 @@ app's version with every check, as `CFBundleShortVersionString` plus the
 build number, and gets the newest release whose minimum it meets. An older
 app keeps the last release that covers it, or its own shipped strings when
 none does. Nothing to configure in the app.
+
+With `reportMissingKeys` on, the Mobile SDK tab shows which keys apps showed
+their own text for, and why: the key is not in the project, not on iOS, has
+no text in that language, needs review, or is approved and waiting for the
+next release.
 
 ## How it works
 

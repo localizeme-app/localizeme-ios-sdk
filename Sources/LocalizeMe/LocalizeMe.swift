@@ -136,7 +136,9 @@ public enum LocalizeMe {
             if let plural = client.pluralString(forKey: key, table: table) { return plural }
             if let ota = client.string(forKey: key), client.isSafe(key: key, table: table, ota: ota) { return ota }
         }
-        return Swizzle.shippedString(bundle: client?.appBundle ?? .main, key: key, value: nil, table: table)
+        let shipped = Swizzle.shippedString(bundle: client?.appBundle ?? .main, key: key, value: nil, table: table)
+        if shipped != key { client?.noteFallback(key, table: table, shipped: shipped) }
+        return shipped
     }
 
     /// `localizedString(forKey:table:)` with `arguments` formatted in, the way
@@ -172,10 +174,11 @@ public enum LocalizeMe {
     public static func string(_ key: String, fallback: String) -> String {
         // A plural the accessor looked up: the OTA forms, with their rules.
         if let plural = current?.pluralString(forKey: key, format: fallback) { return plural }
-        guard let ota = current?.string(forKey: key), FormatSpecifiers.compatible(ota, fallback) else {
+        guard let ota = current?.string(forKey: key) else {
+            current?.noteFallback(key, table: nil, shipped: fallback)
             return fallback
         }
-        return ota
+        return FormatSpecifiers.compatible(ota, fallback) ? ota : fallback
     }
 
     /// The version of the strings in use, 0 before anything has been downloaded.

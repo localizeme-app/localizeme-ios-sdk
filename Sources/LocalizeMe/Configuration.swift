@@ -58,10 +58,14 @@ public struct LocalizeMeConfiguration {
     /// `LocalizeMe.text(_:)` there. Turn off to use only those helpers.
     public var interceptBundleLookups = true
     /// Tell the dashboard about keys the app asked for that neither the OTA
-    /// strings nor the shipped ones had. Off by default. When on, only keys
-    /// that look like identifiers (up to 128 characters of letters, digits,
-    /// `_`, `.` and `-`) are sent, never a sentence a view passed as its own
-    /// text, and nothing is sent while no OTA language is live.
+    /// strings nor the shipped ones had, and about keys the live release did
+    /// not have, so the app showed its own text. Off by default. When on,
+    /// a missing key is only sent when it looks like an identifier (up to 128
+    /// characters of letters, digits, `_`, `.` and `-`), never a sentence a
+    /// view passed as its own text. A key shown with the app's own text is
+    /// sent with that text, as the app holds it (placeholders unfilled), so
+    /// the dashboard can add it to the project. Nothing is sent while no OTA
+    /// language is live, nor below `.full` consent.
     public var reportMissingKeys = false
     /// What the SDK may do until `LocalizeMe.setConsent(_:)` says otherwise.
     /// Not remembered between launches: the consent tool is the record, so

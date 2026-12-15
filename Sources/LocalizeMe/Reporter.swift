@@ -5,11 +5,17 @@ import Foundation
 final class Reporter {
     static let maxErrorsPerLaunch = 20
     static let maxMissingKeysPerLaunch = 200
+    static let maxFallbackKeysPerLaunch = 500
+    /// The server keeps this much of a text; there is no use sending more.
+    static let maxFallbackValueLength = 1000
 
     private let lock = NSLock()
     private var errors: [[String: String]] = []
     private var seenErrorTypes: Set<String> = []
     private var missing: [String: [String: String]] = [:]
+    private var fallback: [String: [String: String]] = [:]
+    /// Every fallback key recorded since launch, sent or not: each is reported once per launch.
+    private var seenFallback: Set<String> = []
     private var enabled = true
 
     /// Off below full consent: nothing is recorded, and what was buffered is dropped.
@@ -20,6 +26,8 @@ final class Reporter {
             errors = []
             seenErrorTypes = []
             missing = [:]
+            fallback = [:]
+            seenFallback = []
         }
     }
 
@@ -46,27 +54,48 @@ final class Reporter {
         }
     }
 
-    /// Everything buffered, cleared. Put it back with `restore` if sending fails.
-    func drain() -> (errors: [[String: String]], missingKeys: [[String: String]]) {
+    /// A key the live strings did not have, so the app showed `value`, its
+    /// own text for it, unformatted. Once per key and language per launch.
+    func recordFallbackKey(_ key: String, language: String, value: String) {
         lock.lock(); defer { lock.unlock() }
-        let out = (errors, Array(missing.values))
+        let id = "\(language)\u{0}\(key)"
+        guard enabled, !seenFallback.contains(id), seenFallback.count < Reporter.maxFallbackKeysPerLaunch else { return }
+        seenFallback.insert(id)
+        fallback[id] = ["key": key, "language": language, "value": String(value.prefix(Reporter.maxFallbackValueLength))]
+    }
+
+    /// Everything buffered, cleared. Put it back with `restore` if sending fails.
+    func drain() -> Report {
+        lock.lock(); defer { lock.unlock() }
+        let out = Report(errors: errors, missingKeys: Array(missing.values), fallbackKeys: Array(fallback.values))
         errors = []
         missing = [:]
+        fallback = [:]
         return out
     }
 
-    func restore(errors: [[String: String]], missingKeys: [[String: String]]) {
+    func restore(_ report: Report) {
         lock.lock(); defer { lock.unlock() }
         guard enabled else { return }
-        self.errors = errors + self.errors
-        for entry in missingKeys {
+        errors = report.errors + errors
+        for entry in report.missingKeys {
             let id = "\(entry["language"] ?? "")\u{0}\(entry["key"] ?? "")"
             if missing[id] == nil { missing[id] = entry }
+        }
+        for entry in report.fallbackKeys {
+            let id = "\(entry["language"] ?? "")\u{0}\(entry["key"] ?? "")"
+            if fallback[id] == nil { fallback[id] = entry }
         }
     }
 
     var isEmpty: Bool {
         lock.lock(); defer { lock.unlock() }
-        return errors.isEmpty && missing.isEmpty
+        return errors.isEmpty && missing.isEmpty && fallback.isEmpty
+    }
+
+    struct Report {
+        var errors: [[String: String]] = []
+        var missingKeys: [[String: String]] = []
+        var fallbackKeys: [[String: String]] = []
     }
 }
