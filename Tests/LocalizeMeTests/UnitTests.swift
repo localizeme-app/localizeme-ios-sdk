@@ -111,6 +111,55 @@ import Testing
         #expect(FormatSpecifiers.compatible("Startseite", "Home"))
     }
 
+    @Test func aPercentSignInUnformattedTextIsText() {
+        func usable(_ ota: String, for shipped: String, key: String = "key") -> Bool {
+            FormatSpecifiers.compatibleUnformatted(ota, shipped, key: key)
+        }
+        #expect(usable("50% Rabatt", for: "50% off"))
+        #expect(usable("50 % de réduction", for: "50% off"))
+        #expect(usable("50\u{A0}% d’économies", for: "50% off"))
+        #expect(usable("%50 indirim", for: "50% off"))
+        #expect(usable("100%ig sicher", for: "100% safe"))
+        #expect(usable("20%-os kedvezmény", for: "Discount"))
+        #expect(usable("Ganze 20%.", for: "Save 20%!"))
+        #expect(usable("20%, 30% oder 50%", for: "(20%) 30% (50%)"))
+        #expect(usable("50% nuolaida", for: "50% off"))
+        // A key that is the English text.
+        #expect(usable("50% Rabatt", for: "50% off", key: "50% off"))
+        // Links.
+        #expect(usable("https://a.b/c%20d%C3%A8", for: "https://a.b/a%20b"))
+        // About to be formatted, each of these would be read as a specifier.
+        #expect(!FormatSpecifiers.compatible("50% Rabatt", "50% off"))
+        #expect(!FormatSpecifiers.compatible("20%-os kedvezmény", "Discount"))
+    }
+
+    @Test func unformattedTextIsStillComparedByItsPlaceholders() {
+        func usable(_ ota: String, for shipped: String, key: String = "key") -> Bool {
+            FormatSpecifiers.compatibleUnformatted(ota, shipped, key: key)
+        }
+        #expect(usable("%2$@ hat %1$d", for: "%d items for %@"))
+        #expect(!usable("Hallo %d", for: "Hi %@"))
+        #expect(!usable("Hallo", for: "Hi %@"))
+        #expect(!usable("Hallo %@", for: "Hi"))
+        #expect(!usable("50% Rabatt für %@", for: "50% off"))
+        #expect(!usable("%n", for: "Hi"))
+        #expect(!usable("%1$y", for: "Hi"))
+        #expect(!usable("%*y", for: "Hi"))
+        // Real widths and flags are placeholders, not links or hyphens.
+        #expect(!usable("Summe %10@", for: "Total %10d"))
+        #expect(!usable("Summe %-5@", for: "Total %-5d"))
+        #expect(!usable("S%d", for: "S%dE%d"))
+        #expect(!usable("%@", for: "%ig"))
+        // A template keeps every % it needs escaped.
+        #expect(usable("%d %% Rabatt", for: "%d%% off"))
+        #expect(!usable("%d% Rabatt", for: "%d%% off"))
+        #expect(!usable("50% sparen", for: "50%% off"))
+        // So does the text of a key that SwiftUI formats.
+        #expect(!usable("20% sparen", for: "Items", key: "items %lld"))
+        #expect(!usable("20% sparen", for: "Items", key: "items 100%%"))
+        #expect(usable("Artikel", for: "Items", key: "items %lld"))
+    }
+
     @Test func identifierLikeKeys() {
         #expect(FormatSpecifiers.looksLikeIdentifier("home.title"))
         #expect(FormatSpecifiers.looksLikeIdentifier("Settings_Title-2"))

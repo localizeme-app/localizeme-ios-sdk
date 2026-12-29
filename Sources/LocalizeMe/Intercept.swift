@@ -8,7 +8,7 @@ enum Intercept {
     static func string(bundle: Bundle, key: String, value: String?, table: String?) -> String? {
         guard let client = client(for: bundle) else { return nil }
         if let plural = client.pluralString(forKey: key, table: table) { return plural }
-        return candidate(client: client, key: key, table: table)?.value
+        return candidate(client: client, key: key, value: value, table: table)?.value
     }
 
     /// The OTA value for an attributed `Bundle.main` lookup, parsed the way
@@ -22,7 +22,7 @@ enum Intercept {
         guard let client = client(for: bundle) else { return nil }
         // Foundation builds a plural's attributed string itself, rules and all.
         if let plural = client.pluralAttributedString(forKey: key, table: table) { return plural }
-        guard let hit = candidate(client: client, key: key, table: table) else { return nil }
+        guard let hit = candidate(client: client, key: key, value: value, table: table) else { return nil }
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: true,
             interpretedSyntax: .inlineOnlyPreservingWhitespace,
@@ -58,11 +58,13 @@ enum Intercept {
 
     /// The client and its OTA value for `key`, when there is one the app may
     /// show: the live strings have the key, and its placeholders match the
-    /// shipped string's.
-    private static func candidate(client: Client, key: String, table: String?) -> (client: Client, value: String)? {
-        guard let value = client.string(forKey: key),
-              client.isSafe(key: key, table: table, ota: value)
+    /// shipped string's, or those of `value`, the default given in code.
+    private static func candidate(
+        client: Client, key: String, value: String?, table: String?
+    ) -> (client: Client, value: String)? {
+        guard let ota = client.string(forKey: key),
+              client.isSafe(key: key, value: value, table: table, ota: ota, formatted: false)
         else { return nil }
-        return (client, value)
+        return (client, ota)
     }
 }

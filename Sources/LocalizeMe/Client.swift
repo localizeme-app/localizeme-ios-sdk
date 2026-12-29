@@ -228,18 +228,25 @@ final class Client {
 
     /// Whether `ota` may stand in for the shipped string of `key`: its
     /// placeholders must take the same arguments, or formatting would read
-    /// memory that is not there. Verdicts are cached per key until the live
-    /// strings change; a mismatch is reported once per key.
-    func isSafe(key: String, table: String?, ota: String) -> Bool {
-        let cacheKey = "\(table ?? "")\u{0}\(key)"
+    /// memory that is not there. The shipped string is what the app would get
+    /// without the SDK, so `value`, the default the call gives, when no table
+    /// has the key. `formatted` says the SDK formats the result itself; else
+    /// a percent sign in ordinary text is allowed.
+    ///
+    /// Verdicts are cached per lookup until the live strings change; a
+    /// mismatch is reported once per key.
+    func isSafe(key: String, value: String?, table: String?, ota: String, formatted: Bool) -> Bool {
+        let cacheKey = "\(formatted)\u{0}\(table ?? "")\u{0}\(key)\u{0}\(value ?? "")"
         lock.lock()
         let cached = safe[cacheKey]
         let generation = liveGeneration
         lock.unlock()
         if let cached { return cached }
 
-        let shipped = Swizzle.shippedString(bundle: appBundle, key: key, value: nil, table: table)
-        let verdict = FormatSpecifiers.compatible(ota, shipped)
+        let shipped = Swizzle.shippedString(bundle: appBundle, key: key, value: value, table: table)
+        let verdict = formatted
+            ? FormatSpecifiers.compatible(ota, shipped)
+            : FormatSpecifiers.compatibleUnformatted(ota, shipped, key: key)
         lock.lock()
         if liveGeneration == generation { safe[cacheKey] = verdict }
         lock.unlock()

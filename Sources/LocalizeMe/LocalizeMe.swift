@@ -131,10 +131,15 @@ public enum LocalizeMe {
     /// with an explicit locale and other bundles. For a plural it returns the
     /// string Foundation applies the plural rules to, OTA forms or shipped.
     public static func localizedString(forKey key: String, table: String? = nil) -> String {
+        lookUp(key, table: table, formatted: false)
+    }
+
+    private static func lookUp(_ key: String, table: String?, formatted: Bool) -> String {
         let client = current
         if let client {
             if let plural = client.pluralString(forKey: key, table: table) { return plural }
-            if let ota = client.string(forKey: key), client.isSafe(key: key, table: table, ota: ota) { return ota }
+            if let ota = client.string(forKey: key),
+               client.isSafe(key: key, value: nil, table: table, ota: ota, formatted: formatted) { return ota }
         }
         let shipped = Swizzle.shippedString(bundle: client?.appBundle ?? .main, key: key, value: nil, table: table)
         if shipped != key { client?.noteFallback(key, table: table, shipped: shipped) }
@@ -144,7 +149,7 @@ public enum LocalizeMe {
     /// `localizedString(forKey:table:)` with `arguments` formatted in, the way
     /// `String(format:locale:arguments:)` does it for the current locale.
     public static func localizedString(forKey key: String, table: String? = nil, arguments: CVarArg...) -> String {
-        String(format: localizedString(forKey: key, table: table), locale: Locale.current, arguments: arguments)
+        String(format: lookUp(key, table: table, formatted: true), locale: Locale.current, arguments: arguments)
     }
 
     #if canImport(SwiftUI)
@@ -166,19 +171,30 @@ public enum LocalizeMe {
     }
 
     /// The OTA value for a key, or `fallback`, which also wins when the OTA
-    /// value's placeholders differ from its own.
+    /// value's placeholders differ from its own. A percent sign in ordinary
+    /// text, like `50% off`, is not taken for a placeholder.
+    public static func string(_ key: String, fallback: String) -> String {
+        string(key, fallback: fallback, formatted: false)
+    }
+
+    /// `string(_:fallback:)` for a result you format. With `formatted` true
+    /// every `%` counts, so an OTA value with a stray one is not used even
+    /// where the fallback has no placeholders.
     ///
     /// The function accessors the LocalizeMeStrings plugin generates call this
     /// with the shipped string, so its signature is part of what generated
     /// code depends on.
-    public static func string(_ key: String, fallback: String) -> String {
+    public static func string(_ key: String, fallback: String, formatted: Bool) -> String {
         // A plural the accessor looked up: the OTA forms, with their rules.
         if let plural = current?.pluralString(forKey: key, format: fallback) { return plural }
         guard let ota = current?.string(forKey: key) else {
             current?.noteFallback(key, table: nil, shipped: fallback)
             return fallback
         }
-        return FormatSpecifiers.compatible(ota, fallback) ? ota : fallback
+        let safe = formatted
+            ? FormatSpecifiers.compatible(ota, fallback)
+            : FormatSpecifiers.compatibleUnformatted(ota, fallback, key: key)
+        return safe ? ota : fallback
     }
 
     /// The version of the strings in use, 0 before anything has been downloaded.

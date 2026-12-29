@@ -59,7 +59,7 @@ struct GeneratorTests {
 
             \(isolation)static func string(_ key: String, _ table: String?, _ arguments: CVarArg...) -> String {
                 let shipped = bundle.localizedString(forKey: key, value: nil, table: table)
-                return String(format: LocalizeMe.string(key, fallback: shipped), locale: Locale.current, arguments: arguments)
+                return String(format: LocalizeMe.string(key, fallback: shipped, formatted: true), locale: Locale.current, arguments: arguments)
             }
 
             \(isolation)static var bundle: Bundle { Bundle(for: _LocalizeMeStringsBundleToken.self) }

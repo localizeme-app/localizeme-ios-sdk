@@ -53,6 +53,100 @@ extension ClientTests {
         #expect(report.fallbackKeys.isEmpty)
     }
 
+    /// Starts a client whose app ships `shipped` in German and whose release
+    /// has `ota`, and returns it with the app's bundle.
+    private func installGerman(shipped: [String: String], ota: [String: String]) async throws -> (client: Client, app: Bundle) {
+        let app = try makeStringsBundle(shipped)
+        server.strings["de"] = ota
+        let client = makeClient(languages: ["de"], intercept: true, appBundle: app)
+        await install(client)
+        #expect(client.language == "de")
+        return (client, app)
+    }
+
+    @Test func aPercentSignInOrdinaryTextIsNotAPlaceholder() async throws {
+        let cases: [(key: String, shipped: String, ota: String)] = [
+            ("promo.off", "50% off", "50% Rabatt"),
+            ("promo.today", "Save 20% today", "Spare heute 20%"),
+            ("promo.save", "Save 20%", "20% sparen"),
+            ("promo.new", "Discount", "20% Rabatt"),
+            ("promo.hyphen", "20% off", "20%-os kedvezmény"),
+        ]
+        let (client, app) = try await installGerman(
+            shipped: Dictionary(uniqueKeysWithValues: cases.map { ($0.key, $0.shipped) }),
+            ota: Dictionary(uniqueKeysWithValues: cases.map { ($0.key, $0.ota) })
+        )
+        for (key, shipped, ota) in cases {
+            #expect(app.localizedString(forKey: key, value: nil, table: nil) == ota)
+            #expect(app.__localizedAttributedString(forKey: key, value: nil, table: nil).string == ota)
+            #expect(LocalizeMe.localizedString(forKey: key) == ota)
+            #expect(LocalizeMe.string(key, fallback: shipped) == ota)
+        }
+        // A good translation is not an error to report.
+        #expect(client.reporter.drain().errors.isEmpty)
+    }
+
+    @Test func aTemplateStaysStrictAboutPercentSigns() async throws {
+        let cases: [(key: String, shipped: String, ota: String)] = [
+            // Formatting these would read an argument that is not there.
+            ("off", "%d%% off", "%d% sparen"),
+            ("escaped", "50%% off", "50% sparen"),
+            ("type", "Hi %@", "Hallo %d"),
+            ("added", "Hi", "Hallo %@"),
+            // SwiftUI formats what a key with an argument in it looks up,
+            // whether or not the shipped text shows the argument.
+            ("items %lld", "Items", "20% sparen"),
+        ]
+        let (client, app) = try await installGerman(
+            shipped: Dictionary(uniqueKeysWithValues: cases.map { ($0.key, $0.shipped) }),
+            ota: Dictionary(uniqueKeysWithValues: cases.map { ($0.key, $0.ota) })
+        )
+        for (key, shipped, _) in cases {
+            #expect(app.localizedString(forKey: key, value: nil, table: nil) == shipped)
+            #expect(app.__localizedAttributedString(forKey: key, value: nil, table: nil).string == shipped)
+            #expect(LocalizeMe.localizedString(forKey: key) == shipped)
+            #expect(LocalizeMe.string(key, fallback: shipped) == shipped)
+        }
+        #expect(client.reporter.drain().errors.count == cases.count)
+    }
+
+    @Test func textFormattedByTheHelperIsCheckedAsATemplate() async throws {
+        // The shipped translation dropped the argument the app still passes.
+        let (_, app) = try await installGerman(shipped: ["hi": "Hallo"], ota: ["hi": "20% sparen"])
+        #expect(LocalizeMe.localizedString(forKey: "hi", arguments: 7) == "Hallo")
+        #expect(LocalizeMe.string("hi", fallback: "Hallo", formatted: true) == "Hallo")
+        #expect(LocalizeMe.string("hi", fallback: "Hallo", formatted: false) == "20% sparen")
+        // Both verdicts are kept apart, whichever was asked for first.
+        #expect(app.localizedString(forKey: "hi", value: nil, table: nil) == "20% sparen")
+        #expect(LocalizeMe.localizedString(forKey: "hi", arguments: 7) == "Hallo")
+    }
+
+    @Test func aDefaultValueInCodeIsTheShippedString() async throws {
+        let (client, app) = try await installGerman(
+            shipped: ["listed": "Hi %@"],
+            ota: ["same": "Hallo %@", "type": "Hallo %d", "dropped": "Hallo", "plain": "Hallo", "listed": "Hallo %@"]
+        )
+        func lookup(_ key: String, _ value: String?) -> String {
+            app.localizedString(forKey: key, value: value, table: nil)
+        }
+        #expect(lookup("same", "Hi %@") == "Hallo %@")
+        #expect(app.__localizedAttributedString(forKey: "same", value: "Hi %@", table: nil).string == "Hallo %@")
+        #expect(lookup("plain", "Hi") == "Hallo")
+        #expect(client.reporter.drain().errors.isEmpty)
+        // It is checked like any shipped string.
+        #expect(lookup("type", "Hi %@") == "Hi %@")
+        #expect(lookup("dropped", "Hi %@") == "Hi %@")
+        // Each default is judged on its own, not by the first one seen.
+        #expect(lookup("same", "Hi") == "Hi")
+        #expect(lookup("same", "Hi %@") == "Hallo %@")
+        // A string in the app's tables wins over the default, as in Foundation.
+        #expect(lookup("listed", "Hi") == "Hallo %@")
+        // No default and no entry: only text without placeholders is safe.
+        #expect(lookup("same", nil) == "same")
+        #expect(lookup("same", "") == "same")
+        #expect(lookup("plain", nil) == "Hallo")
+    }
+
     @Test func theHelpersAnswerWhereTheSwizzleCannotReach() async {
         await install(makeClient(intercept: true))
         #expect(LocalizeMe.localizedString(forKey: "home.title") == "Startseite")
@@ -179,6 +273,8 @@ extension ClientTests {
     @MainActor func swiftUIViewsShowTheOTAValue() async throws {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
+        server.strings["de"]!["deal"] = "20% sparen"
+        server.strings["de"]!["deals %lld"] = "20% sparen"
         await install(makeClient(intercept: true))
 
         func width<V: View>(_ view: V) -> CGFloat {
@@ -201,6 +297,9 @@ extension ClientTests {
         #expect(same(Label("home.title", systemImage: "house"), Label { Text(verbatim: "Startseite") } icon: { Image(systemName: "house") }))
         // Placeholders that do not match: the shipped text, formatted by SwiftUI.
         #expect(same(Text("bad \(7)"), Text(verbatim: "bad 7")))
+        // A percent sign in text SwiftUI does not format, and in text it does.
+        #expect(same(Text("deal"), Text(verbatim: "20% sparen")))
+        #expect(same(Text("deals \(7)"), Text(verbatim: "deals 7")))
         // Markdown is parsed like Foundation parses a shipped string.
         #expect(same(Text("md"), Text("**Start**seite")))
         #expect(!same(Text("md"), Text(verbatim: "Startseite")))

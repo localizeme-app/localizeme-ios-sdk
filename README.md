@@ -437,7 +437,14 @@ An OTA value whose placeholders differ from the shipped string's (`%@` where
 the app passes a number, a missing `%lld`, two arguments instead of one) is
 never shown; the shipped string is used and the dashboard gets a
 `format_mismatch` report naming the key. Translators may reorder positional
-arguments (`%2$@ … %1$d`), not change their type or count.
+arguments (`%2$@ … %1$d`), not change their type or count. When none of the
+app's tables has the key, the default `value:` given in code is the shipped
+string.
+
+A percent sign in ordinary text, like `50% off`, is not taken for a
+placeholder. In a string that gets formatted every `%` counts, so a
+translation that forgets to write it `%%` (`%d% Rabatt` for `%d%% off`) keeps
+the shipped string.
 
 Reporting keys is off by default. When `reportMissingKeys` is on, the SDK
 reports two things, only while an OTA language is live and only at `.full`
@@ -584,6 +591,7 @@ and does not call `onUpdate` again.
 ```swift
 LocalizeMe.string("home.title")                      // String? — the raw OTA value, nil when the app should use its own
 LocalizeMe.string("home.title", fallback: "Home")    // String — the fallback also wins on a placeholder mismatch
+LocalizeMe.string("hi", fallback: "Hi %@", formatted: true) // the same, for a result you pass to String(format:)
 LocalizeMe.check { result in … }                     // force a check now
 LocalizeMe.setLanguage("lt")                         // in-app language switch
 LocalizeMe.version                                   // 0 until something has been downloaded

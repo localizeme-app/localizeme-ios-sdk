@@ -110,7 +110,7 @@ enum Generator {
         lines.append("")
         lines.append("    \(isolation)static func string(_ key: String, _ table: String?, _ arguments: CVarArg...) -> String {")
         lines.append("        let shipped = bundle.localizedString(forKey: key, value: nil, table: table)")
-        lines.append("        return String(format: LocalizeMe.string(key, fallback: shipped), locale: Locale.current, arguments: arguments)")
+        lines.append("        return String(format: LocalizeMe.string(key, fallback: shipped, formatted: true), locale: Locale.current, arguments: arguments)")
         lines.append("    }")
         lines.append("")
         switch bundle {

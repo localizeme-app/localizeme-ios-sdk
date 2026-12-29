@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0
+
+- A translation with a percent sign in ordinary text, like `50% off`, is no
+  longer refused. The sign was taken for a placeholder, so the app kept its
+  shipped string and the dashboard got a `format_mismatch` report. Text that is
+  formatted (`%d%% off`, `Text("key \(n)")`, plurals, the typed accessors with
+  arguments) is checked as strictly as before.
+- `NSLocalizedString("key", value: "Hi %@", comment: "")` shows the live
+  string when no table of the app has the key. Its placeholders are now
+  compared with the default value; before, any placeholder ruled it out.
+- `LocalizeMe.string(_:fallback:formatted:)`: pass `formatted: true` when you
+  format the result.
+
 ## 1.2.1
 
 - A language that is in the release but not downloaded yet shows the app's own

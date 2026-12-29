@@ -14,8 +14,24 @@ enum FormatSpecifiers {
     /// scanner does not know, or one position asked for two kinds. A `%`
     /// that ends the string is plain text.
     static func signature(_ string: String) -> [Int: String]? {
+        scan(string, everyPercentCounts: true)?.slots
+    }
+
+    private struct Scan {
+        /// What `signature(_:)` returns.
+        var slots: [Int: String] = [:]
+        /// Whether there is a `%%`, which only a string to be formatted needs.
+        var hasEscape = false
+
+        /// Whether the string is written to be formatted.
+        var isTemplate: Bool { hasEscape || !slots.isEmpty }
+    }
+
+    /// Reads `string` for `signature(_:)`. Without `everyPercentCounts`, a `%`
+    /// that `isProse` or that no conversion follows is text and is skipped.
+    private static func scan(_ string: String, everyPercentCounts: Bool) -> Scan? {
         let bytes = Array(string.utf8)
-        var result: [Int: String] = [:]
+        var result = Scan()
         var implicit = 1
         var i = 0
 
@@ -47,8 +63,8 @@ enum FormatSpecifiers {
                 slot = implicit
                 implicit += 1
             }
-            if let existing = result[slot], existing != kind { return false }
-            result[slot] = kind
+            if let existing = result.slots[slot], existing != kind { return false }
+            result.slots[slot] = kind
             return true
         }
 
@@ -73,9 +89,13 @@ enum FormatSpecifiers {
             // nothing can follow it, so nothing can be formatted into it.
             guard i < bytes.count else { break }
             if bytes[i] == 0x25 {
+                result.hasEscape = true
                 i += 1
                 continue
             }
+            let afterPercent = i
+            if !everyPercentCounts, isProse(bytes, afterPercent: afterPercent) { continue }
+            let implicitBefore = implicit
             let position = explicitPosition()
             var alternate = false
             flags: while i < bytes.count {
@@ -97,7 +117,12 @@ enum FormatSpecifiers {
                 default: break lengths
                 }
             }
-            guard i < bytes.count else { return nil }
+            // `50%.`, `100%ig`: text, unless it named an argument on the way.
+            let unknownIsText = !everyPercentCounts && position == nil && implicit == implicitBefore
+            guard i < bytes.count else {
+                guard unknownIsText else { return nil }
+                break
+            }
             let kind: String
             switch bytes[i] {
             case 0x64, 0x69, 0x75, 0x78, 0x58, 0x6F, 0x4F, 0x44, 0x55 /* d i u x X o O D U */:
@@ -119,8 +144,12 @@ enum FormatSpecifiers {
                 kind = "c"
             case 0x70 /* p */:
                 kind = "p"
-            default:
+            case 0x6E /* n */:
                 return nil
+            default:
+                guard unknownIsText else { return nil }
+                i = afterPercent
+                continue
             }
             i += 1
             guard record(position, kind) else { return nil }
@@ -128,12 +157,76 @@ enum FormatSpecifiers {
         return result
     }
 
+    /// Whether the `%` before `afterPercent` is a percent sign in a sentence or
+    /// a link although a conversion could be read after it:
+    ///
+    /// - A space follows: `50% off` holds a `% o`. The space flag is valid in a
+    ///   format, but far rarer in an app's strings than this.
+    /// - A hyphen follows with no width after it: `20%-os`. The flag aligns
+    ///   within a width, so it means nothing without one.
+    /// - It is the German suffix after a number: `100%ig`, `100%iger`.
+    /// - It is a percent-encoded byte inside a link: `a%20b`, `/%C3%A4`.
+    private static func isProse(_ bytes: [UInt8], afterPercent: Int) -> Bool {
+        func byte(_ index: Int) -> UInt8 { bytes.indices.contains(index) ? bytes[index] : 0 }
+
+        var i = afterPercent
+        var hyphen = false
+        flags: while true {
+            switch byte(i) {
+            case 0x20: return true
+            case 0x2D /* - */: hyphen = true
+            case 0x23, 0x2B, 0x30, 0x27 /* # + 0 ' */: break
+            default: break flags
+            }
+            i += 1
+        }
+        if hyphen {
+            switch byte(i) {
+            case 0x30...0x39, 0x2A /* 0-9 * */: return false
+            default: return true
+            }
+        }
+        switch (byte(afterPercent), byte(afterPercent + 1)) {
+        case (0x69, 0x67) /* ig */:
+            return (0x30...0x39).contains(byte(afterPercent - 2))
+        case (0x31...0x39, 0x30...0x39), (0x31...0x39, 0x41...0x46), (0x41...0x46, 0x30...0x39), (0x41...0x46, 0x41...0x46):
+            // `%10d` after a space is a width; an encoded byte has the link before it.
+            switch byte(afterPercent - 2) {
+            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, 0x2F, 0x3D, 0x2D, 0x5F /* 0-9 A-Z a-z / = - _ */: return true
+            default: return false
+            }
+        default:
+            return false
+        }
+    }
+
     /// Whether `ota` takes exactly the arguments `shipped` takes. Translators
     /// may reorder positional arguments, not change their type or count, and
     /// neither string may be one the scanner cannot read.
+    ///
+    /// For a string that is about to be formatted, where every `%` counts. See
+    /// `compatibleUnformatted` for one handed to the app as it is.
     static func compatible(_ ota: String, _ shipped: String) -> Bool {
         guard let a = signature(ota), let b = signature(shipped) else { return false }
         return a == b
+    }
+
+    /// Whether the app can use `ota` where it looks `key` up and would get
+    /// `shipped`, to show it or to format it itself. Nothing says which of the
+    /// two it does.
+    ///
+    /// When the shipped string is written to be formatted, or the key is (the
+    /// `items %lld` that SwiftUI makes of `Text("items \(n)")`, and formats),
+    /// this is `compatible`. Otherwise a percent sign in ordinary text is only
+    /// that, and `ota` just may not bring placeholders of its own.
+    static func compatibleUnformatted(_ ota: String, _ shipped: String, key: String) -> Bool {
+        let percent = UInt8(ascii: "%")
+        guard ota.utf8.contains(percent) || shipped.utf8.contains(percent) else { return true }
+        guard let own = scan(shipped, everyPercentCounts: false),
+              let looked = scan(key, everyPercentCounts: false),
+              !own.isTemplate, !looked.isTemplate
+        else { return compatible(ota, shipped) }
+        return scan(ota, everyPercentCounts: false)?.slots.isEmpty == true
     }
 
     /// Whether a key looks like an identifier rather than a sentence: 1 to 128
